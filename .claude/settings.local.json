@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir -p legacy/assets backend/app/api backend/app/core backend/app/ws backend/app/schemas backend/app/data backend/app/utils backend/models/yolo/weights backend/models/lstm backend/data/sample_videos backend/storage/runs backend/tests)",
+      "Bash(mkdir -p frontend/src/views frontend/src/components frontend/src/stores frontend/src/api frontend/src/styles frontend/src/router)",
+      "Bash(mv ai_sop_gui.py train_yolo_mirror.py train_lstm_action.py /c/claudecode/AI-SOP/legacy/)",
+      "Bash(mv \"AI-sop界面.png\" \"背景图片.jpg\" /c/claudecode/AI-SOP/legacy/assets/)",
+      "Bash(mv runs_detect/yolov8s_mirror_v14_no_earlystop/weights/best.pt /c/claudecode/AI-SOP/backend/models/yolo/weights/best.pt)",
+      "Bash(mv lstm_runs_fine/best_lstm_fine.pt lstm_runs_fine/config.json /c/claudecode/AI-SOP/backend/models/lstm/)",
+      "Bash(mv yolo/data.yaml /c/claudecode/AI-SOP/backend/models/yolo/)",
+      "Bash(python -c \"import ast, sys; [ast.parse\\(open\\(p, encoding='utf-8'\\).read\\(\\)\\) for p in ['app/main.py', 'app/core/pipeline.py', 'app/core/state.py', 'app/core/models.py', 'app/core/fusion.py', 'app/core/actions.py', 'app/core/features.py', 'app/core/video_source.py', 'app/core/session.py', 'app/core/config.py', 'app/api/videos.py', 'app/api/sessions.py', 'app/api/config.py', 'app/ws/manager.py', 'app/ws/session.py', 'app/schemas/__init__.py', 'app/utils/image.py', 'app/utils/snapshot.py', 'app/utils/draw.py', 'app/utils/timeutil.py']]; print\\('All backend files parse OK'\\)\")",
+      "Bash(python -c ' *)"
+    ]
+  }
+}

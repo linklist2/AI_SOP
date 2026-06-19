@@ -1,0 +1,17 @@
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+python-multipart==0.0.9
+pydantic==2.9.2
+pydantic-settings==2.5.2
+
+# Inference stack (matches the legacy requirements.txt)
+ultralytics==8.3.63
+torch==2.2.2
+torchvision==0.17.2
+opencv-python==4.10.0.84
+numpy==1.26.4
+mediapipe==0.10.14
+Pillow==10.2.0
+pandas==2.3.3
+
+python-dotenv==1.0.1

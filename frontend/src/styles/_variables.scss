@@ -1,0 +1,57 @@
+// Blue Modern Industrial theme variables.
+// Single source of truth for colors, fonts, and visual tokens.
+
+// ----- Surfaces / backgrounds -----
+$bg-deep:        #0a1929;  // page background
+$bg-panel:       #132f4c;  // cards / panels
+$bg-elevated:    #1a3a5c;  // hovered cards
+$bg-overlay:     rgba(10, 25, 41, 0.72);
+$bg-grid-line:   rgba(102, 178, 255, 0.06);
+
+// ----- Borders -----
+$border-soft:    rgba(102, 178, 255, 0.18);
+$border-strong:  rgba(102, 178, 255, 0.42);
+$border-active:  #00e5ff;
+
+// ----- Accents -----
+$accent-blue:    #1976d2;
+$accent-cyan:    #00e5ff;
+$accent-light:   #66b2ff;
+$accent-deep:    #003c8f;
+
+// ----- Status colors -----
+$warn-amber:     #ffb300;
+$success-green:  #00c853;
+$error-red:      #ff5252;
+$muted-grey:     #455a64;
+
+// ----- Text -----
+$text-primary:   #e3f2fd;
+$text-secondary: #b3e5fc;
+$text-muted:     #90a4ae;
+$text-dim:       #607d8b;
+
+// ----- Typography -----
+$font-mono:      'JetBrains Mono', 'Consolas', 'SF Mono', monospace;
+$font-sans:      'Inter', -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+
+// ----- Glow / shadow -----
+$glow-cyan:      0 0 16px rgba(0, 229, 255, 0.45);
+$glow-blue:      0 0 12px rgba(102, 178, 255, 0.35);
+$shadow-card:    0 4px 16px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.4);
+
+// ----- Layout -----
+$radius-sm:      4px;
+$radius-md:      8px;
+$radius-lg:      12px;
+$radius-xl:      16px;
+$gap-1:          4px;
+$gap-2:          8px;
+$gap-3:          12px;
+$gap-4:          16px;
+$gap-5:          24px;
+
+// ----- z-index -----
+$z-overlay:      100;
+$z-modal:        200;
+$z-toast:        300;

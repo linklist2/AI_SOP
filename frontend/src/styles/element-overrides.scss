@@ -1,0 +1,179 @@
+// Element Plus theme overrides — dark blue industrial.
+
+@use 'element-plus/theme-chalk/src/index.scss' as *;
+
+/* CSS custom properties — runtime token overrides */
+:root {
+  /* Brand */
+  --el-color-primary: #00e5ff;
+  --el-color-primary-light-3: #4ff0ff;
+  --el-color-primary-light-5: #80f4ff;
+  --el-color-primary-light-7: #b3f7ff;
+  --el-color-primary-light-8: #ccf9ff;
+  --el-color-primary-light-9: #e5fbff;
+  --el-color-primary-dark-2: #00b8cc;
+
+  --el-color-success: #00c853;
+  --el-color-warning: #ffb300;
+  --el-color-danger: #ff5252;
+  --el-color-info: #66b2ff;
+
+  /* Surfaces */
+  --el-bg-color: #132f4c;
+  --el-bg-color-page: #0a1929;
+  --el-bg-color-overlay: #1a3a5c;
+  --el-fill-color: rgba(102, 178, 255, 0.08);
+  --el-fill-color-light: rgba(102, 178, 255, 0.05);
+  --el-fill-color-lighter: rgba(102, 178, 255, 0.03);
+  --el-fill-color-blank: #0e2238;
+  --el-fill-color-dark: rgba(102, 178, 255, 0.16);
+
+  /* Text */
+  --el-text-color-primary: #e3f2fd;
+  --el-text-color-regular: #b3e5fc;
+  --el-text-color-secondary: #90caf9;
+  --el-text-color-placeholder: #607d8b;
+  --el-text-color-disabled: #455a64;
+
+  /* Borders */
+  --el-border-color: rgba(102, 178, 255, 0.18);
+  --el-border-color-light: rgba(102, 178, 255, 0.12);
+  --el-border-color-lighter: rgba(102, 178, 255, 0.08);
+  --el-border-color-dark: rgba(102, 178, 255, 0.28);
+  --el-border-color-darker: rgba(102, 178, 255, 0.42);
+
+  /* Disabled */
+  --el-disabled-bg-color: rgba(102, 178, 255, 0.04);
+  --el-disabled-text-color: #455a64;
+  --el-disabled-border-color: rgba(102, 178, 255, 0.08);
+
+  /* Shadows */
+  --el-box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  --el-box-shadow-light: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+/* Element Plus component-level overrides */
+.el-button {
+  border-radius: 8px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  transition: all 0.2s ease;
+}
+
+.el-button--primary {
+  background: linear-gradient(135deg, #00e5ff 0%, #1976d2 100%);
+  border: 1px solid #00e5ff;
+  color: #0a1929;
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
+  &:hover {
+    box-shadow: 0 0 20px rgba(0, 229, 255, 0.6);
+    transform: translateY(-1px);
+  }
+  &.is-disabled,
+  &.is-disabled:hover {
+    background: rgba(102, 178, 255, 0.1);
+    border-color: rgba(102, 178, 255, 0.2);
+    color: #607d8b;
+    box-shadow: none;
+    transform: none;
+  }
+}
+
+.el-button--default {
+  background: rgba(102, 178, 255, 0.08);
+  border: 1px solid rgba(102, 178, 255, 0.32);
+  color: #b3e5fc;
+  &:hover {
+    background: rgba(102, 178, 255, 0.16);
+    border-color: rgba(0, 229, 255, 0.6);
+    color: #e3f2fd;
+  }
+}
+
+.el-button--success {
+  background: rgba(0, 200, 83, 0.18);
+  border: 1px solid rgba(0, 200, 83, 0.5);
+  color: #69f0ae;
+}
+.el-button--warning {
+  background: rgba(255, 179, 0, 0.18);
+  border: 1px solid rgba(255, 179, 0, 0.5);
+  color: #ffd54f;
+}
+.el-button--danger {
+  background: rgba(255, 82, 82, 0.18);
+  border: 1px solid rgba(255, 82, 82, 0.5);
+  color: #ff8a80;
+}
+
+.el-input__wrapper,
+.el-textarea__inner,
+.el-select__wrapper {
+  background: rgba(10, 25, 41, 0.6) !important;
+  box-shadow: 0 0 0 1px rgba(102, 178, 255, 0.32) inset !important;
+  border-radius: 6px;
+  color: #e3f2fd;
+  &:hover {
+    box-shadow: 0 0 0 1px rgba(0, 229, 255, 0.6) inset !important;
+  }
+  &.is-focus {
+    box-shadow: 0 0 0 1px #00e5ff inset, 0 0 12px rgba(0, 229, 255, 0.25) !important;
+  }
+}
+
+.el-table {
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-row-hover-bg-color: rgba(102, 178, 255, 0.08);
+  --el-table-header-bg-color: rgba(10, 25, 41, 0.85);
+  --el-table-header-text-color: #80f4ff;
+  --el-table-border-color: rgba(102, 178, 255, 0.12);
+  --el-table-text-color: #b3e5fc;
+  background: transparent;
+}
+
+.el-table th.el-table__cell {
+  background: rgba(10, 25, 41, 0.85) !important;
+  color: #80f4ff;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  font-size: 12px;
+  border-bottom: 1px solid rgba(0, 229, 255, 0.4) !important;
+}
+
+.el-tag {
+  border-radius: 4px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+}
+
+.el-dialog {
+  background: #132f4c;
+  border: 1px solid rgba(0, 229, 255, 0.4);
+  border-radius: 12px;
+  box-shadow: 0 0 32px rgba(0, 0, 0, 0.5), 0 0 12px rgba(0, 229, 255, 0.2);
+}
+.el-dialog__title {
+  color: #e3f2fd;
+  font-weight: 700;
+}
+.el-dialog__body {
+  color: #b3e5fc;
+}
+.el-dialog__headerbtn .el-dialog__close {
+  color: #90a4ae;
+}
+
+.el-progress-bar__outer {
+  background: rgba(10, 25, 41, 0.6) !important;
+  border-radius: 6px;
+}
+.el-progress-bar__inner {
+  background: linear-gradient(90deg, #1976d2, #00e5ff) !important;
+  border-radius: 6px;
+}
+
+.el-form-item__label {
+  color: #90caf9 !important;
+}
