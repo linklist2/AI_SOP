@@ -31,6 +31,16 @@ class Settings(BaseSettings):
     uploads_dir: Path = BACKEND_ROOT / "storage" / "uploads"
     runs_dir: Path = BACKEND_ROOT / "storage" / "runs"
 
+    # ----- packing-detection (feat/packing-detection branch) -----
+    # Per-product recipes, each bound to its own YOLO weights. The legacy
+    # `yolo_weights` above is the SOP (5-step) model — packing mode ignores
+    # it and uses the recipe's model_path instead.
+    recipes_dir: Path = BACKEND_ROOT / "storage" / "recipes"
+    train_jobs_dir: Path = BACKEND_ROOT / "storage" / "train_jobs"
+    datasets_dir: Path = BACKEND_ROOT / "storage" / "datasets"
+    yolo_recipes_dir: Path = BACKEND_ROOT / "models" / "yolo" / "recipes"
+    recipe_cache_size: int = 2
+
     target_fps: float = 15.0
     jpeg_quality: int = 70
     max_frame_width: int = 960
@@ -44,3 +54,7 @@ settings = Settings()
 settings.runs_dir.mkdir(parents=True, exist_ok=True)
 settings.uploads_dir.mkdir(parents=True, exist_ok=True)
 settings.sample_videos_dir.mkdir(parents=True, exist_ok=True)
+settings.recipes_dir.mkdir(parents=True, exist_ok=True)
+settings.train_jobs_dir.mkdir(parents=True, exist_ok=True)
+settings.datasets_dir.mkdir(parents=True, exist_ok=True)
+settings.yolo_recipes_dir.mkdir(parents=True, exist_ok=True)

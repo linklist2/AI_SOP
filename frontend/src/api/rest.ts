@@ -59,6 +59,75 @@ export interface ConfigPayload {
   save_log: boolean
 }
 
+// ---------- packing-detection (feat/packing-detection) ---------- //
+
+export interface RecipeStep {
+  id: string
+  name: string
+  target_class: string
+  prerequisites: string[]
+  min_duration_sec: number
+  yolo_conf_threshold: number
+}
+
+export interface RecipeInfo {
+  id: string
+  name: string
+  model_path: string
+  data_yaml: string
+  classes: string[]
+  steps: RecipeStep[]
+  created_at: string
+  updated_at: string
+  model_exists: boolean
+  step_count: number
+}
+
+export interface CreateRecipeRequest {
+  id: string
+  name: string
+  data_yaml: string
+  steps: RecipeStep[]
+  model_path?: string
+}
+
+export interface UpdateRecipeRequest {
+  name?: string
+  steps?: RecipeStep[]
+  data_yaml?: string
+}
+
+export interface RecipeClassesInfo {
+  recipe_id: string
+  model_path: string
+  model_exists: boolean
+  classes: string[]
+  yolo_loaded: boolean
+}
+
+export interface TrainRequest {
+  recipe_id: string
+  epochs: number
+  imgsz: number
+  batch: number
+}
+
+export type TrainJobStatus = 'pending' | 'running' | 'finished' | 'error' | 'cancelled'
+
+export interface TrainJobInfo {
+  id: string
+  recipe_id: string
+  status: TrainJobStatus
+  started_at: string | null
+  finished_at: string | null
+  log_tail: string
+  epochs: number
+  imgsz: number
+  batch: number
+  error_message: string | null
+  model_updated: boolean
+}
+
 export const rest = {
   // ----- videos -----
   listVideos: () => http.get<VideoInfo[]>('/videos').then((r) => r.data),
@@ -76,9 +145,14 @@ export const rest = {
   },
 
   // ----- sessions -----
-  createSession: (videoId: string, videoPath: string) =>
+  createSession: (videoId: string, videoPath: string, opts?: { mode?: 'sop' | 'packing'; recipeId?: string }) =>
     http
-      .post<SessionInfo>('/sessions', { video_id: videoId, video_path: videoPath })
+      .post<SessionInfo>('/sessions', {
+        video_id: videoId,
+        video_path: videoPath,
+        mode: opts?.mode ?? 'sop',
+        recipe_id: opts?.recipeId,
+      })
       .then((r) => r.data),
   getSession: (id: string) => http.get<SessionInfo>(`/sessions/${id}`).then((r) => r.data),
   listSessions: () => http.get<SessionInfo[]>('/sessions').then((r) => r.data),
@@ -94,5 +168,28 @@ export const rest = {
   getConfig: () => http.get<ConfigPayload>('/config').then((r) => r.data),
   updateConfig: (payload: Partial<ConfigPayload>) =>
     http.patch<ConfigPayload>('/config', payload).then((r) => r.data),
-  health: () => http.get('/health').then((r) => r.data)
+  health: () => http.get('/health').then((r) => r.data),
+
+  // ----- recipes (packing-detection) -----
+  listRecipes: () => http.get<RecipeInfo[]>('/recipes').then((r) => r.data),
+  getRecipe: (id: string) => http.get<RecipeInfo>(`/recipes/${id}`).then((r) => r.data),
+  createRecipe: (req: CreateRecipeRequest) =>
+    http.post<RecipeInfo>('/recipes', req).then((r) => r.data),
+  updateRecipe: (id: string, req: UpdateRecipeRequest) =>
+    http.patch<RecipeInfo>(`/recipes/${id}`, req).then((r) => r.data),
+  deleteRecipe: (id: string) => http.delete(`/recipes/${id}`),
+  recipeClasses: (id: string) =>
+    http.get<RecipeClassesInfo>(`/recipes/${id}/classes`).then((r) => r.data),
+
+  // ----- train (packing-detection) -----
+  listTrainJobs: (recipeId?: string) =>
+    http
+      .get<TrainJobInfo[]>('/train', { params: recipeId ? { recipe_id: recipeId } : {} })
+      .then((r) => r.data),
+  startTrain: (req: TrainRequest) =>
+    http.post<TrainJobInfo>('/train', req).then((r) => r.data),
+  getTrainJob: (jobId: string) =>
+    http.get<TrainJobInfo>(`/train/${jobId}`).then((r) => r.data),
+  cancelTrain: (jobId: string) =>
+    http.post<TrainJobInfo>(`/train/${jobId}/cancel`).then((r) => r.data),
 }

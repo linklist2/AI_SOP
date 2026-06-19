@@ -26,12 +26,12 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
-  async function selectVideo(videoId: string) {
+  async function selectVideo(videoId: string, opts?: { mode?: 'sop' | 'packing'; recipeId?: string }) {
     const v = videos.value.find((x) => x.id === videoId)
     if (!v) throw new Error('video not found')
     loading.value = true
     try {
-      session.value = await rest.createSession(v.id, v.path)
+      session.value = await rest.createSession(v.id, v.path, opts)
       error.value = null
     } catch (e) {
       error.value = (e as Error).message

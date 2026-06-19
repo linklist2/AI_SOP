@@ -103,6 +103,13 @@ class InferencePipeline:
     Constructed for a single video file, then `.run()` is called as
     an asyncio task. Pause/resume/stop are coordinated via
     asyncio.Event objects owned by the parent Session.
+
+    Two modes:
+      - "sop" (default): original 5-step pipeline. YOLO + MediaPipe +
+        LSTM + SopStateMachine. ``bundle.yolo`` is used.
+      - "packing" (feat/packing-detection): YOLO only, no LSTM/MediaPipe.
+        Uses ``recipe.model_path`` via the shared ``YoloModelCache`` and
+        ``PackingStateMachine`` for DAG-based step completion.
     """
 
     def __init__(
@@ -115,6 +122,9 @@ class InferencePipeline:
         stop_event: asyncio.Event,
         params: Optional[RuntimeParams] = None,
         session: Optional[object] = None,
+        mode: str = "sop",
+        recipe: Optional[object] = None,
+        yolo_cache: Optional[object] = None,
     ):
         self.session_id = session_id
         self.video_path = Path(video_path)
@@ -124,10 +134,17 @@ class InferencePipeline:
         self.stop_event = stop_event
         self.params = params or RuntimeParams()
         self._session_ref = session  # back-reference for publishing state handle
+        self.mode = mode
+        self.recipe = recipe
+        # YoloModelCache is owned by app.state; in tests pass a mock.
+        self._yolo_cache = yolo_cache
 
         self._loop = asyncio.get_event_loop()
         self._source = VideoSource(self.video_path)
         self._state: Optional[SopStateMachine] = None
+        # PackingStateMachine only used in mode=="packing". Set up lazily
+        # inside ``run()`` because it needs the recipe steps to be available.
+        self._packing_state = None
         self._seq = 0
         self._last_emit_t_ms = -1.0
         self._target_fps = float(settings.target_fps)
@@ -145,6 +162,29 @@ class InferencePipeline:
     # ------------- async entry point ------------- #
 
     async def run(
+        self,
+        on_frame: OnFrame,
+        on_state: OnState,
+        on_step_complete: OnStepComplete,
+        on_step_started: OnStepStarted,
+        on_finished: OnFinished,
+        on_error: OnError,
+    ) -> None:
+        # Dispatch by mode. Both branches share the per-frame loop body
+        # but use different YOLO backends (cache vs. bundle) and
+        # different state machines.
+        if self.mode == "packing":
+            await self._run_packing(
+                on_frame, on_state, on_step_complete, on_step_started,
+                on_finished, on_error,
+            )
+        else:
+            await self._run_sop(
+                on_frame, on_state, on_step_complete, on_step_started,
+                on_finished, on_error,
+            )
+
+    async def _run_sop(
         self,
         on_frame: OnFrame,
         on_state: OnState,
@@ -424,6 +464,226 @@ class InferencePipeline:
                 message=str(e),
             ))
 
+    # ---------------------------------------------------------------- #
+    # Packing-detection (feat/packing-detection branch)
+    # ---------------------------------------------------------------- #
+
+    async def _run_packing(
+        self,
+        on_frame: OnFrame,
+        on_state: OnState,
+        on_step_complete: OnStepComplete,
+        on_step_started: OnStepStarted,
+        on_finished: OnFinished,
+        on_error: OnError,
+    ) -> None:
+        """YOLO-only loop driven by a PackingStateMachine DAG."""
+        try:
+            from .recipe import Recipe, RecipeStore, recipe_store
+            from .state import PackingStateMachine
+
+            if self.recipe is None:
+                raise RuntimeError("packing mode requires a Recipe")
+            assert isinstance(self.recipe, Recipe)
+
+            self._packing_state = PackingStateMachine(
+                self.recipe.steps,
+                confirm_frames=self.params.confirm_frames,
+            )
+            # Publish the state handle on the Session.
+            if self._session_ref is not None:
+                try:
+                    setattr(self._session_ref, "_state", self._packing_state)
+                except Exception:
+                    pass
+
+            self.run_dir.mkdir(parents=True, exist_ok=True)
+            (self.run_dir / "snapshots").mkdir(exist_ok=True)
+
+            # Resolve YOLO via the cache.
+            if self._yolo_cache is None:
+                raise RuntimeError("packing mode requires yolo_cache to be set")
+            self._cached_yolo = self._yolo_cache.get(Path(self.recipe.model_path))
+            self._yolo_names = dict(self._cached_yolo.names)
+
+            await self._source.open()
+            fps = self._source.fps
+            frame_id = 0
+            self._wall_origin = time.monotonic()
+            self._last_pause_offset = 0.0
+            paused_at: Optional[float] = None
+            finished_emitted = False
+
+            while not self.stop_event.is_set():
+                # Pause gate
+                await self.pause_event.wait()
+                if self.stop_event.is_set():
+                    break
+
+                # Track pause spans so wall-clock doesn't tick during pause.
+                if not self.pause_event.is_set() and paused_at is not None:
+                    self._last_pause_offset += time.monotonic() - paused_at
+                    paused_at = None
+                if self.pause_event.is_set() and paused_at is None:
+                    paused_at = time.monotonic()
+
+                frame = await self._source.read()
+                if frame is None:
+                    break
+
+                t_sec = frame_id / max(fps, 1e-3)
+                wall_t = time.monotonic() - self._wall_origin - self._last_pause_offset
+
+                # ----- YOLO only ----- #
+                detections = await self._loop.run_in_executor(
+                    self._yolo_pool, self._yolo_packing_detect, frame
+                )
+                # We use the first active step's target_class as the
+                # "current expected" — this drives what hits the UI ring.
+                rs_active = self._packing_state.current_action
+                expected_class = rs_active.recipe_step.target_class if rs_active else None
+                best_conf = 0.0
+                if expected_class is not None:
+                    for d in detections:
+                        if d.get("cls_name") == expected_class and d.get("conf", 0.0) > best_conf:
+                            best_conf = float(d["conf"])
+
+                # ----- State machine update ----- #
+                events = self._packing_state.update(
+                    t_sec=wall_t,
+                    detections=detections,
+                    done_time_beijing=to_beijing_time_str(),
+                )
+
+                # Save snapshots + emit step_complete for each event
+                for ev in events:
+                    cur_act = self._packing_state.step_by_index(
+                        list(self._packing_state._steps.keys()).index(ev.id)
+                    )
+                    if self.params.save_snapshots:
+                        try:
+                            snap = save_snapshot(
+                                frame, self.run_dir,
+                                list(self._packing_state._steps.keys()).index(ev.id),
+                                ev.target_class,
+                                wall_t,
+                            )
+                            cur_act.snapshot_path = snap  # type: ignore[union-attr]
+                        except Exception:
+                            pass
+                    idx = list(self._packing_state._steps.keys()).index(ev.id)
+                    await on_step_complete(StepCompleteMessage(
+                        session_id=self.session_id,
+                        step_idx=idx,
+                        show=ev.name,
+                        fine_label=ev.target_class,
+                        label_cn=ev.target_class,
+                        confidence=ev.confidence,
+                        t_sec=ev.done_at_sec,
+                        done_time_beijing=ev.done_at_beijing,
+                        snapshot_url=(
+                            f"/api/sessions/{self.session_id}/snapshots/{idx}"
+                            if cur_act and getattr(cur_act, "snapshot_path", None)
+                            else None
+                        ),
+                    ))
+                    # Emit step_started for any newly-active steps
+                    for new_id in ev.newly_active_ids:
+                        new_idx = list(self._packing_state._steps.keys()).index(new_id)
+                        new_rs = self._packing_state._steps[new_id]
+                        await on_step_started(StepStartedMessage(
+                            session_id=self.session_id,
+                            step_idx=new_idx,
+                            show=new_rs.recipe_step.name,
+                            fine_label=new_rs.recipe_step.target_class,
+                            label_cn=new_rs.recipe_step.target_class,
+                        ))
+
+                # ----- State emit ----- #
+                cur = self._packing_state.current_action
+                await on_state(StateMessage(
+                    session_id=self.session_id,
+                    t_ms=int(wall_t * 1000),
+                    seq=self._seq,
+                    frame_id=frame_id,
+                    fps=round(self._target_fps, 1),
+                    current_pred=expected_class or "background",
+                    expected_show=(cur.recipe_step.name if cur else "ALL DONE"),
+                    expected_idx=self._packing_state.completed,
+                    total=self._packing_state.total,
+                    confidence=round(float(best_conf), 4),
+                    hit_count=(cur.hit_count if cur else 0),
+                    confirm_frames=self.params.confirm_frames,
+                    top3=self._top3_for(detections),
+                    yolo_conf=self.params.yolo_conf,
+                    lstm_conf=0.0,
+                    steps=self._packing_state.serialize_progress(),
+                ))
+
+                # ----- Frame emit (rate-limited) ----- #
+                now_ms = time.time() * 1000
+                if now_ms - self._last_emit_t_ms >= 1000.0 / self._target_fps:
+                    vis = frame.copy()
+                    if self.params.show_boxes and getattr(self, "_last_yolo_boxes", None) is not None:
+                        vis = draw_yolo_boxes_cn(
+                            frame, self._last_yolo_boxes, self._yolo_names
+                        )
+                    b64, w, h = await self._loop.run_in_executor(
+                        None, bgr_to_jpeg_b64, vis, settings.jpeg_quality, settings.max_frame_width
+                    )
+                    await on_frame(FrameMessage(
+                        session_id=self.session_id,
+                        t_ms=int(wall_t * 1000),
+                        seq=self._seq,
+                        w=w, h=h, data_b64=b64,
+                    ))
+                    self._last_emit_t_ms = now_ms
+
+                # ----- Early finish if all steps done ----- #
+                if self._packing_state.is_all_done and not finished_emitted:
+                    finished_emitted = True
+                    # Don't break — let the video continue so the user
+                    # can see the final state — but emit the finished
+                    # event right away.
+                    await on_finished(FinishedMessage(
+                        session_id=self.session_id,
+                        run_dir=str(self.run_dir),
+                        completed=self._packing_state.completed,
+                        total=self._packing_state.total,
+                    ))
+
+                self._seq += 1
+                frame_id += 1
+
+            # ----- Cleanup ----- #
+            await self._source.close()
+
+            if not finished_emitted and self._packing_state is not None:
+                await on_finished(FinishedMessage(
+                    session_id=self.session_id,
+                    run_dir=str(self.run_dir),
+                    completed=self._packing_state.completed,
+                    total=self._packing_state.total,
+                ))
+        except Exception as e:
+            logger.exception("Pipeline error (packing)")
+            await on_error(ErrorMessage(
+                session_id=self.session_id,
+                code="pipeline_error",
+                message=str(e),
+            ))
+
+    def _top3_for(self, detections: List[dict]) -> List[Top3Item]:
+        """Aggregate detections into Top-3 for the WS state message."""
+        agg: Dict[str, float] = {}
+        for d in detections:
+            agg[d["cls_name"]] = max(agg.get(d["cls_name"], 0.0), float(d["conf"]))
+        top3 = sorted(agg.items(), key=lambda x: x[1], reverse=True)[:3]
+        return [
+            Top3Item(label=lb, prob=round(p, 4), label_cn=lb)
+            for lb, p in top3
+        ]
+
     # ------------- sync helpers run in executor ------------- #
 
     def _yolo_detect(self, frame: np.ndarray) -> list:
@@ -440,6 +700,50 @@ class InferencePipeline:
                 x1, y1, x2, y2 = map(float, box.xyxy[0].tolist())
                 detections.append({
                     "cls_name": self.bundle.yolo_names.get(cls_id, str(cls_id)),
+                    "conf": float(box.conf[0]),
+                    "xyxy": [x1, y1, x2, y2],
+                })
+        return detections
+
+    def _yolo_packing_detect(self, frame: np.ndarray) -> list:
+        """YOLO inference using the per-recipe cached model.
+
+        Mirrors ``_yolo_detect`` but reads from ``self._cached_yolo``
+        (loaded once at the start of ``_run_packing``) and uses
+        ``self._yolo_names`` for label resolution.
+        """
+        yolo = getattr(self, "_cached_yolo", None) or self.bundle.yolo
+        device = self.bundle.device if self.bundle is not None else "cpu"
+        try:
+            res = yolo.predict(
+                frame, verbose=False,
+                conf=self.params.yolo_conf,
+                device=device,
+            )[0]
+        except Exception as e:
+            # Most likely the recipe's weights file was just replaced
+            # by a re-train (model_cache was evicted). Reload once.
+            logger.warning("yolo.predict failed (%s) — reloading from cache", e)
+            if self._yolo_cache is not None and self.recipe is not None:
+                self._cached_yolo = self._yolo_cache.get(Path(self.recipe.model_path))
+                self._yolo_names = dict(self._cached_yolo.names)
+                yolo = self._cached_yolo
+                res = yolo.predict(
+                    frame, verbose=False,
+                    conf=self.params.yolo_conf,
+                    device=device,
+                )[0]
+            else:
+                raise
+        self._last_yolo_boxes = res.boxes
+        names = getattr(self, "_yolo_names", None) or (dict(yolo.names) if yolo else {})
+        detections = []
+        if res.boxes is not None:
+            for box in res.boxes:
+                cls_id = int(box.cls[0])
+                x1, y1, x2, y2 = map(float, box.xyxy[0].tolist())
+                detections.append({
+                    "cls_name": names.get(cls_id, str(cls_id)),
                     "conf": float(box.conf[0]),
                     "xyxy": [x1, y1, x2, y2],
                 })

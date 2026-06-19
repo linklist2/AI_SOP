@@ -10,6 +10,8 @@ const sessionStore = useSessionStore()
 
 const navItems = [
   { name: 'dashboard', path: '/', label: '实时仪表盘', icon: 'DataLine' },
+  { name: 'recipes', path: '/recipes', label: '配方管理', icon: 'Collection' },
+  { name: 'training', path: '/training', label: '模型训练', icon: 'Cpu' },
   { name: 'history', path: '/history', label: '历史记录', icon: 'Clock' },
   { name: 'settings', path: '/settings', label: '系统设置', icon: 'Setting' }
 ]

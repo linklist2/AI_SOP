@@ -216,3 +216,259 @@ class SopStateMachine:
                 "snapshot_path": a.snapshot_path,
             })
         return out
+
+
+# =====================================================================
+# Packing detection (feat/packing-detection branch)
+# =====================================================================
+
+from dataclasses import dataclass as _dc, field as _field  # noqa: E402
+from .recipe import RecipeStep as _RecipeStep  # noqa: E402
+
+
+@_dc
+class _RuntimeStep:
+    """Per-step runtime state inside PackingStateMachine."""
+    recipe_step: _RecipeStep
+    active: bool = False
+    started_at_sec: float = 0.0
+    hit_count: int = 0
+    last_expected_conf: float = 0.0
+    done: bool = False
+    done_at_sec: Optional[float] = None
+    snapshot_path: Optional[str] = None
+
+
+@_dc
+class PackingStepEvent:
+    """Emitted when a step completes in PackingStateMachine."""
+    id: str
+    name: str
+    target_class: str
+    done_at_sec: float
+    done_at_beijing: str
+    snapshot_path: Optional[str]
+    confidence: float
+    # Steps that became active as a result of this completion (for UI feedback)
+    newly_active_ids: List[str] = _field(default_factory=list)
+
+
+class PackingStateMachine:
+    """DAG-based step verifier for packing detection.
+
+    Compared to the linear ``SopStateMachine``:
+
+    - Each step declares its own prerequisites. A step with
+      ``prerequisites == []`` is initially active. A step whose
+      prerequisites are all ``done`` becomes active automatically.
+    - Multiple steps may be active simultaneously (e.g. two parallel
+      steps sharing a common predecessor both activate at once).
+    - The "confidence" feeding the hit counter is **YOLO box confidence
+      for the step's target class**, not an LSTM-derived score. This
+      matches the user's "只 YOLO" requirement.
+    - The 4-condition gate is preserved per step:
+        1. step is active (prerequisites met)
+        2. wall-clock elapsed since activation ≥ step.min_duration_sec
+        3. consecutive YOLO hits ≥ confirm_frames
+        4. YOLO conf ≥ step.yolo_conf_threshold
+    """
+
+    def __init__(self, steps: List[_RecipeStep], confirm_frames: int = 4) -> None:
+        if not steps:
+            raise ValueError("PackingStateMachine requires at least one step")
+        self._steps: dict[str, _RuntimeStep] = {}
+        for s in steps:
+            self._steps[s.id] = _RuntimeStep(recipe_step=s)
+        self.confirm_frames = int(confirm_frames)
+        # Initial active set: every step with no prerequisites
+        for sid, rs in self._steps.items():
+            if not rs.recipe_step.prerequisites:
+                rs.active = True
+                rs.started_at_sec = 0.0
+
+    # ------------------------------------------------------------------ #
+    # Public properties expected by the pipeline / frontend
+    # ------------------------------------------------------------------ #
+
+    @property
+    def total(self) -> int:
+        return len(self._steps)
+
+    @property
+    def completed(self) -> int:
+        return sum(1 for rs in self._steps.values() if rs.done)
+
+    @property
+    def is_all_done(self) -> bool:
+        return all(rs.done for rs in self._steps.values())
+
+    @property
+    def active_ids(self) -> List[str]:
+        return [sid for sid, rs in self._steps.items() if rs.active and not rs.done]
+
+    @property
+    def current_action_index(self) -> int:
+        """Index of the *first* active step, used by the WS state message.
+
+        The frontend's ``expected_idx`` semantic is "how many steps have
+        completed" — so we return ``completed``.
+        """
+        return self.completed
+
+    @property
+    def current_action(self):
+        """Return the first active (not-yet-done) runtime step, or None."""
+        for sid, rs in self._steps.items():
+            if rs.active and not rs.done:
+                return rs
+        return None
+
+    def step_by_index(self, index: int):
+        """Return the i-th step in declaration order (matches the recipe)."""
+        ordered_ids = list(self._steps.keys())
+        if 0 <= index < len(ordered_ids):
+            return self._steps[ordered_ids[index]]
+        return None
+
+    def request_skip(self) -> None:
+        """Force-complete the first active step. Currently a no-op stub —
+        the API exposes a session-level skip; product-aware skip can be
+        added by extending the WS protocol with a target step id.
+        """
+        rs = self.current_action
+        if rs is None:
+            return
+        rs.done = True
+
+    # ------------------------------------------------------------------ #
+    # Per-frame update
+    # ------------------------------------------------------------------ #
+
+    def update(
+        self,
+        *,
+        t_sec: float,
+        detections: List[dict],
+        snapshot_path_provider=None,
+        done_time_beijing: str = "",
+    ) -> List[PackingStepEvent]:
+        """Update each active step with the latest YOLO detections.
+
+        Parameters
+        ----------
+        detections
+            List of ``{"cls_name": str, "conf": float, ...}`` produced by
+            the YOLO inference step in the pipeline.
+        snapshot_path_provider
+            Optional callable ``(step_id) -> Optional[str]`` returning the
+            snapshot path to attach to a completed step. ``None`` disables.
+
+        Returns
+        -------
+        A list of ``PackingStepEvent`` (zero or more) — one per step that
+        *just* completed during this update.
+        """
+        # Lazily start the stage timer for steps that became active
+        # before the first frame (active==True with started_at==0).
+        for rs in self._steps.values():
+            if rs.active and not rs.done and rs.started_at_sec == 0.0:
+                rs.started_at_sec = t_sec
+
+        completed_events: List[PackingStepEvent] = []
+
+        # First, accumulate per-step hit deltas from the frame's detections.
+        # A step "matches" the frame if any detection has the step's
+        # target_class. We use the highest-conf match for that step.
+        for sid, rs in list(self._steps.items()):
+            if not rs.active or rs.done:
+                continue
+            target = rs.recipe_step.target_class
+            best_conf = 0.0
+            for d in detections:
+                if d.get("cls_name") == target and d.get("conf", 0.0) > best_conf:
+                    best_conf = float(d["conf"])
+            rs.last_expected_conf = best_conf
+
+            # Gate 2: minimum stage duration
+            if t_sec - rs.started_at_sec < rs.recipe_step.min_duration_sec:
+                rs.hit_count = 0
+                continue
+            # Gate 4: confidence threshold
+            if best_conf >= rs.recipe_step.yolo_conf_threshold:
+                rs.hit_count += 1
+            else:
+                rs.hit_count = 0
+            # Gate 3: consecutive hits
+            if rs.hit_count >= self.confirm_frames:
+                rs.done = True
+                rs.done_at_sec = t_sec
+                if snapshot_path_provider is not None:
+                    try:
+                        snap = snapshot_path_provider(sid)
+                        if snap:
+                            rs.snapshot_path = snap
+                    except Exception:
+                        pass
+                completed_events.append(PackingStepEvent(
+                    id=sid,
+                    name=rs.recipe_step.name,
+                    target_class=target,
+                    done_at_sec=t_sec,
+                    done_at_beijing=done_time_beijing,
+                    snapshot_path=rs.snapshot_path,
+                    confidence=best_conf,
+                    newly_active_ids=self._activate_unlocked(),
+                ))
+
+        return completed_events
+
+    # ------------------------------------------------------------------ #
+    # DAG activation
+    # ------------------------------------------------------------------ #
+
+    def _activate_unlocked(self) -> List[str]:
+        """Promote any step whose prerequisites are all done.
+
+        Returns the list of step ids that just became active.
+        """
+        newly: List[str] = []
+        for sid, rs in self._steps.items():
+            if rs.active or rs.done:
+                continue
+            if all(
+                self._steps[pre].done
+                for pre in rs.recipe_step.prerequisites
+                if pre in self._steps
+            ):
+                rs.active = True
+                rs.started_at_sec = 0.0  # pipeline will set to current t_sec
+                newly.append(sid)
+        return newly
+
+    # ------------------------------------------------------------------ #
+    # Wire-format progress
+    # ------------------------------------------------------------------ #
+
+    def serialize_progress(self) -> List[dict]:
+        """Emit one dict per step in declaration order.
+
+        Schema matches ``SopStateMachine.serialize_progress`` so the
+        existing frontend ``SopStepCards`` and ``CurrentStepPanel``
+        components can render the list without changes.
+        """
+        out: List[dict] = []
+        for i, (sid, rs) in enumerate(self._steps.items()):
+            out.append({
+                "index": i,
+                "show": rs.recipe_step.name,
+                "fine_label": rs.recipe_step.target_class,
+                "done": rs.done,
+                "hit_count": rs.hit_count,
+                "expected_conf": rs.last_expected_conf,
+                "done_time_sec": rs.done_at_sec,
+                "snapshot_path": rs.snapshot_path,
+                "active": rs.active,
+                "prerequisites": list(rs.recipe_step.prerequisites),
+            })
+        return out
+

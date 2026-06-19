@@ -67,8 +67,20 @@ async def create_session(req: CreateSessionRequest, request: Request) -> Session
     if not video_path.exists():
         raise HTTPException(404, f"video not found: {video_path}")
 
-    actions = load_actions_for_video(video_path.name, settings.timeline_csv)
-    total = len(actions)
+    mode = req.mode
+    recipe = None
+    if mode == "packing":
+        if not req.recipe_id:
+            raise HTTPException(400, "recipe_id is required when mode='packing'")
+        from ..core.recipe import recipe_store
+        try:
+            recipe = recipe_store.require(req.recipe_id)
+        except FileNotFoundError as e:
+            raise HTTPException(404, str(e))
+        total = len(recipe.steps)
+    else:
+        actions = load_actions_for_video(video_path.name, settings.timeline_csv)
+        total = len(actions)
 
     registry = request.app.state.sessions
     stamp = time.strftime("%Y%m%d_%H%M%S")
@@ -82,6 +94,8 @@ async def create_session(req: CreateSessionRequest, request: Request) -> Session
         total=total,
     )
     s._params = _params_default()  # type: ignore[attr-defined]
+    s._mode = mode  # type: ignore[attr-defined]
+    s._recipe = recipe  # type: ignore[attr-defined]
     return _to_info(s)
 
 
@@ -104,6 +118,9 @@ async def _build_pipeline(s: Session, request: Request) -> InferencePipeline:
     bundle = request.app.state.models
     params: RuntimeParams = getattr(s, "_params") or _params_default()
     s._params = params  # type: ignore[attr-defined]
+    mode = getattr(s, "_mode", "sop")
+    recipe = getattr(s, "_recipe", None)
+    yolo_cache = getattr(request.app.state, "yolo_cache", None)
     return InferencePipeline(
         session_id=s.id,
         session=s,  # so the pipeline can publish its state machine handle
@@ -113,6 +130,9 @@ async def _build_pipeline(s: Session, request: Request) -> InferencePipeline:
         pause_event=s.pause_event,
         stop_event=s.stop_event,
         params=params,
+        mode=mode,
+        recipe=recipe,
+        yolo_cache=yolo_cache,
     )
 
 

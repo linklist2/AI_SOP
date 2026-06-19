@@ -6,6 +6,7 @@ Run with:
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -13,9 +14,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .api import config as config_api
+from .api import recipes as recipes_api
 from .api import sessions as sessions_api
+from .api import train as train_api
 from .api import videos as videos_api
 from .core.config import settings
+from .core.model_cache import YoloModelCache
 from .core.models import ModelBundle, load_bundle
 from .core.session import SessionRegistry
 from .ws import session_router, manager
@@ -36,9 +40,21 @@ async def lifespan(app: FastAPI):
     )
     app.state.models = bundle
     app.state.sessions = SessionRegistry()
+    # Per-recipe YOLO LRU cache (feat/packing-detection). Even on the
+    # main branch this is harmless: it just stays empty unless a session
+    # uses mode="packing".
+    app.state.yolo_cache = YoloModelCache(max_size=settings.recipe_cache_size)
     logger.info("ModelBundle ready: device=%s, classes=%d",
                 bundle.device, bundle.num_classes)
     yield
+    # Clean shutdown: stop tracking any in-flight training subprocesses.
+    with train_api._processes_lock:
+        for _job_id, _proc in list(train_api._processes.items()):
+            try:
+                if _proc.poll() is None:
+                    _proc.terminate()
+            except Exception:
+                pass
     logger.info("Shutting down")
 
 
@@ -60,14 +76,19 @@ app.add_middleware(
 
 @app.get("/api/health")
 async def health():
+    models = getattr(app.state, "models", None) if hasattr(app.state, "models") else None
+    cache = getattr(app.state, "yolo_cache", None) if hasattr(app.state, "yolo_cache") else None
     return {
         "ok": True,
-        "device": getattr(app.state.models, "device", None) if hasattr(app.state, "models") else None,
+        "device": getattr(models, "device", None) if models else None,
         "model_dir": str(settings.model_dir),
+        "recipe_cache_size": len(cache) if cache else 0,
     }
 
 
 app.include_router(videos_api.router)
 app.include_router(sessions_api.router)
+app.include_router(recipes_api.router)
+app.include_router(train_api.router)
 app.include_router(config_api.router)
 app.include_router(session_router)

@@ -19,6 +19,37 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/SettingsView.vue'),
     meta: { title: '系统设置', icon: 'Setting' }
   },
+  // ----- packing-detection (feat/packing-detection) -----
+  {
+    path: '/recipes',
+    name: 'recipes',
+    component: () => import('@/views/RecipesView.vue'),
+    meta: { title: '配方管理', icon: 'Collection' }
+  },
+  {
+    path: '/recipes/new',
+    name: 'recipe-new',
+    component: () => import('@/views/RecipeEditView.vue'),
+    meta: { title: '新建配方', icon: 'Collection' }
+  },
+  {
+    path: '/recipes/:id',
+    name: 'recipe-detail',
+    component: () => import('@/views/RecipeEditView.vue'),
+    meta: { title: '编辑配方' }
+  },
+  {
+    path: '/training',
+    name: 'training',
+    component: () => import('@/views/TrainingView.vue'),
+    meta: { title: '模型训练', icon: 'Cpu' }
+  },
+  {
+    path: '/training/:jobId',
+    name: 'training-job',
+    component: () => import('@/views/TrainingJobView.vue'),
+    meta: { title: '训练详情' }
+  },
   { path: '/:pathMatch(.*)*', redirect: '/' }
 ]
 

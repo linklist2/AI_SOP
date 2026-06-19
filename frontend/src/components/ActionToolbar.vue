@@ -1,15 +1,21 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useSessionStore } from '@/stores/sessionStore'
 import { useStreamStore } from '@/stores/streamStore'
 import { useLogStore } from '@/stores/logStore'
+import { useRecipeStore } from '@/stores/recipeStore'
 import { rest } from '@/api/rest'
 
 const sessionStore = useSessionStore()
 const streamStore = useStreamStore()
 const logStore = useLogStore()
+const recipeStore = useRecipeStore()
 const uploading = ref(false)
+
+onMounted(() => {
+  recipeStore.refresh()
+})
 
 async function onUpload(e: Event) {
   const target = e.target as HTMLInputElement
@@ -32,16 +38,29 @@ async function onSelect(e: Event) {
   const id = target.value
   if (!id) return
   try {
-    await sessionStore.selectVideo(id)
-    // On success the select's :value binding will keep showing the choice.
-    // Only reset on failure.
+    // If a recipe is selected, create a packing session bound to that recipe.
+    // Otherwise fall back to the legacy sop-mode session.
+    const recipeId = recipeStore.selectedId
+    if (recipeId) {
+      await sessionStore.selectVideo(id, { mode: 'packing', recipeId })
+    } else {
+      await sessionStore.selectVideo(id)
+    }
   } catch {
-    // Restore the select to match the current session (or empty)
     target.value = sessionStore.session?.video_id ?? ''
   }
 }
 
+async function onRecipeSelect(e: Event) {
+  const target = e.target as HTMLInputElement
+  recipeStore.select(target.value || null)
+}
+
 async function onStart() {
+  if (!sessionStore.session) return
+  // For packing mode, the session must already have been created with
+  // a recipe_id (the create-session flow sets this). Here we just kick
+  // off the inference.
   try {
     await sessionStore.start()
     logStore.clear()
@@ -95,6 +114,22 @@ function onClearStream() {
 
 <template>
   <div class="toolbar surface">
+    <div class="toolbar__group">
+      <span class="toolbar__label">配方</span>
+      <select
+        class="select select--recipe"
+        :value="recipeStore.selectedId ?? ''"
+        @change="onRecipeSelect"
+      >
+        <option value="">— 不选 (SOP) —</option>
+        <option v-for="r in recipeStore.recipes" :key="r.id" :value="r.id">
+          {{ r.name }} ({{ r.id }} · {{ r.step_count }} 步)
+        </option>
+      </select>
+    </div>
+
+    <div class="toolbar__divider" />
+
     <div class="toolbar__group">
       <span class="toolbar__label">视频</span>
       <select

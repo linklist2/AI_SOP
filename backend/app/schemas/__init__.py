@@ -1,9 +1,10 @@
 """Pydantic v2 message schemas for REST + WebSocket."""
 from __future__ import annotations
 
+import re
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # ------------------ REST ------------------ #
@@ -27,6 +28,10 @@ class UploadResponse(BaseModel):
 class CreateSessionRequest(BaseModel):
     video_id: str
     video_path: str
+    # packing-detection branch fields. ``mode`` defaults to "sop" for
+    # back-compat with the main branch; "packing" requires ``recipe_id``.
+    mode: Literal["sop", "packing"] = "sop"
+    recipe_id: Optional[str] = None
 
 
 class SessionInfo(BaseModel):
@@ -153,3 +158,83 @@ class ClientSetParams(BaseModel):
     show_boxes: Optional[bool] = None
     show_keypoints: Optional[bool] = None
     save_snapshots: Optional[bool] = None
+
+
+# =====================================================================
+# Packing detection (feat/packing-detection branch)
+# =====================================================================
+
+_SAFE_ID = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
+
+
+# Re-export the canonical RecipeStep / Recipe models from the core layer
+# so that the schemas the API layer accepts are the *same class* the
+# RecipeStore persists. Avoids the subtle "input is RecipeStep but Pydantic
+# rejects it" trap when two parallel definitions exist.
+from ..core.recipe import Recipe as _CoreRecipe  # noqa: E402
+from ..core.recipe import RecipeStep as _CoreRecipeStep  # noqa: E402
+
+
+class RecipeStep(_CoreRecipeStep):
+    """API-facing alias of the core RecipeStep model."""
+
+
+class RecipeInfo(_CoreRecipe):
+    """API-facing Recipe with derived convenience fields."""
+    model_exists: bool = False
+    step_count: int = 0
+
+
+class CreateRecipeRequest(BaseModel):
+    model_config = {"protected_namespaces": ()}
+    id: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(..., min_length=1, max_length=256)
+    data_yaml: str = Field(..., min_length=1)
+    steps: List[RecipeStep]
+    model_path: Optional[str] = None
+
+    @field_validator("id")
+    @classmethod
+    def _check_id(cls, v: str) -> str:
+        if not _SAFE_ID.match(v):
+            raise ValueError(f"recipe id must match {_SAFE_ID.pattern}; got {v!r}")
+        return v
+
+
+class UpdateRecipeRequest(BaseModel):
+    model_config = {"protected_namespaces": ()}
+    name: Optional[str] = None
+    steps: Optional[List[RecipeStep]] = None
+    data_yaml: Optional[str] = None
+
+
+class RecipeClassesInfo(BaseModel):
+    model_config = {"protected_namespaces": ()}
+    recipe_id: str
+    model_path: str
+    model_exists: bool
+    classes: List[str]
+    yolo_loaded: bool
+
+
+class TrainRequest(BaseModel):
+    model_config = {"protected_namespaces": ()}
+    recipe_id: str = Field(..., min_length=1, max_length=64)
+    epochs: int = Field(80, ge=1, le=1000)
+    imgsz: int = Field(960, ge=64, le=4096)
+    batch: int = Field(8, ge=1, le=128)
+
+
+class TrainJobInfo(BaseModel):
+    model_config = {"protected_namespaces": ()}
+    id: str
+    recipe_id: str
+    status: Literal["pending", "running", "finished", "error", "cancelled"]
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+    log_tail: str = ""
+    epochs: int = 0
+    imgsz: int = 0
+    batch: int = 0
+    error_message: Optional[str] = None
+    model_updated: bool = False
